@@ -1,153 +1,529 @@
-# Correctional Healthcare Risk and Compliance Management
+# Correctional Healthcare Risk and Compliance Management System
 
-Rust (Axum/Tokio/SQLx), PostgreSQL, and React/Vite. Accounts and permissions protect
-the API; database triggers provide auditing; Redis and PostGIS are optional integrations.
+## Project Overview
 
-## Start or upgrade your existing local project
+This project is a full-stack database application developed for CSCI 5560 (Database Management Systems) at Middle Tennessee State University.
 
-Stop the running backend with **Control+C**. Keep your existing `backend/.env`.
-The Python virtual environment is no longer needed.
+The goal of this project is to store, manage, and analyze correctional healthcare facility data. The system combines facility information, compliance checks, hospital utilization, and staffing records to calculate an operational risk score for each facility.
 
-```sh
-cd backend
-source "$HOME/.cargo/env"
-# Only if no .env exists yet:
-[ -f .env ] || cp .env.example .env
-# DATABASE_URL must point to your PostgreSQL database.
-cargo run --locked --release -- --migrate
-cargo run --locked --release -- --enable-postgis
-cargo run --locked --release -- --create-admin
-cargo run --locked --release
-```
+The application includes a React frontend, Rust REST API, PostgreSQL database, Redis caching, and an interactive facility map.
 
-`--create-admin` asks for a username, password, and confirmation without echoing
-credentials. Choose a password of at least 12 characters. It creates the first
-administrator only; afterward, use **User accounts** in the app to create other users.
-If an administrator already exists, skip that command. Never put your password in
-source code, command-line arguments, or a committed `.env`.
+The project originally used Python and FastAPI for the backend. I later migrated the backend to Rust using Axum and SQLx to explore a different approach to API development, database access, and performance.
 
-`--enable-postgis` requires PostGIS installed on your PostgreSQL server and permission
-to enable the extension. The rest of the application works without it; nearby search
-will explain that spatial setup is needed. Postgres.app on this Mac supports it.
+The application currently runs locally using Docker Compose.
 
-The server remains running at `http://127.0.0.1:8000`. In another terminal:
+## Technology Stack
 
-```sh
-cd frontend
-npm ci
-npm run dev
-```
-
-Open the printed Vite URL and sign in. For a different API address, set `VITE_API_URL`
-in `frontend/.env`. Set `CORS_ORIGINS` in `backend/.env` to the exact frontend origin.
-Both `postgresql://` and the prior psycopg/psycopg2 URL prefixes are supported.
-If Cargo is unavailable, install stable Rust from https://rustup.rs and source its env.
-
-## Implemented priorities
-
-| Priority | Feature | Implementation |
+| Component | Technology | Purpose |
 |---|---|---|
-| 1 | Accounts/login | Argon2id password hashing, random opaque tokens stored only as hashes in PostgreSQL, 8-hour sessions, logout, password changes, login throttling |
-| 2 | Role-based access | Viewer/editor/admin authorization on the server, matching controls in React, admin-managed account activation and roles |
-| 3 | Database audit logging | PostgreSQL triggers, actor attribution, old/new JSON values, password-hash redaction, append-only audit history, administrator audit page |
-| 4 | Performance/testing/indexing | Query indexes, latest staffing selection in SQL, consistent dashboard snapshots, request coalescing, cached serialized responses, repeatable benchmark and integration tests |
-| 5 | Docker | Rust API and React/Nginx Dockerfiles; Compose with PostgreSQL/PostGIS and Redis |
-| 6 | Cloud deployment | Prepared optional Render Blueprint for API, static site, hosted PostgreSQL and Redis; no cloud resources deployed |
-| 7 | Redis caching | Optional shared dashboard cache, database-trigger revision keys, bounded cache timeouts and database fallback |
-| 8 | Risk analysis | Weighted component contributions, measurement counts, missing-data explanations, latest staffing snapshots, monthly hospital trends and interpretation limits |
-| 9 | PostGIS | Generated geography points, GiST index, distance/radius endpoint, nearby-facility search UI |
+| Frontend | React, JavaScript, Vite | Web interface and dashboard |
+| Backend | Rust, Axum | REST API and application logic |
+| Asynchronous Runtime | Tokio | Handles asynchronous operations |
+| Database Access | SQLx | Executes PostgreSQL queries |
+| Database | PostgreSQL 17 | Stores relational data |
+| Spatial Database | PostGIS 3.5 | Geographic and distance queries |
+| Caching | Redis 7 | Stores reusable dashboard responses |
+| Web Server | Nginx | Serves React and routes API requests |
+| Maps | Leaflet | Interactive geographic visualization |
+| Containers | Docker, Docker Compose | Runs the services together |
 
-## Permissions
+## 1. Requirements
 
-| Action | Viewer | Editor | Admin |
-|---|---|---|---|
-| Read dashboard, records, risk analysis, spatial results | Yes | Yes | Yes |
-| Add/update records | No | Yes | Yes |
-| Delete records | No | No | Yes |
-| Manage users/roles and view audit history | No | No | Yes |
-| Change own password / sign out | Yes | Yes | Yes |
+Before running the project, make sure the following are available:
 
-Accounts are created by an administrator, not through public registration. Changing
-an account's role/status or password revokes its sessions. Administrators cannot
-change their own role/status; another administrator must do that. The browser keeps
-the bearer token in tab session storage; the API checks the current user and session
-for every request. Use HTTPS when hosting the application.
+- Docker Desktop
+- A web browser, such as Google Chrome
+- A copy of the project folder
+- VS Code or another code editor (optional)
 
-## Database audit details
+Docker Desktop must be installed and running before starting the application.
 
-Triggers audit INSERT/UPDATE/DELETE on facility, compliance, hospital, staffing, and
-user tables. Audit records commit or roll back with the operation. Direct SQL writes
-are captured with the database username and a null application actor unless one is
-set. Login and logout events are also recorded. Failed transactions do not create
-committed data-change entries. Reads and DDL are not logged. Historical changes made
-before this migration cannot be reconstructed.
+**Note:** Rust, PostgreSQL, Redis, and Node.js do not need to be started individually when using the Docker setup. Docker handles the application services.
 
-Audit rows reject UPDATE, DELETE, and TRUNCATE. For a deployed environment, use
-`backend/sql/runtime_role.sql` to separate the API role from the migration owner.
-A database owner/superuser can disable triggers; this is not tamper-proof against a
-privileged DBA. See [deployment instructions](docs/DEPLOYMENT.md).
+## 2. Open the Project
 
-## Cache behavior
+Open Terminal and navigate to the main project directory.
 
-Without `REDIS_URL`, each API process keeps a local cache. Set `REDIS_URL` to a Redis
-or TLS Redis connection string to share responses between processes. Docker Compose
-configures it automatically. Default TTL: 15 seconds (`CACHE_TTL_SECONDS`). A zero TTL
-disables caching. PostgreSQL triggers increment a revision in the same transaction
-as data writes. Each cache read checks that revision, so successful writes—including
-direct SQL and another API process—make older cache entries unreachable. Old Redis
-keys expire naturally. The database must remain available for authentication and
-revision checks even on cache hits.
+If the project is already downloaded:
 
-Redis failures fall back to PostgreSQL, with a 300 ms timeout per cache read/write.
-Cache misses are coalesced within each process. No user credentials or sessions are
-stored in Redis. All application roles currently share dataset read access; introduce
-user/facility-specific cache keys if that access model changes.
-
-## API additions
-
-All data routes now require `Authorization: Bearer <token>`. `/`, `/health`, and
-`POST /auth/login` remain public. Existing CRUD routes are preserved.
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/auth/login` | Username/password → token and public user profile |
-| GET | `/auth/me` | Current user |
-| POST | `/auth/logout` | Revoke current session |
-| POST | `/auth/password` | Change password and revoke all own sessions |
-| GET, POST | `/auth/users` | List/create users (admin) |
-| PATCH | `/auth/users/{id}` | Set role and active status (admin) |
-| GET | `/audit-logs?before=ID&limit=50` | Audit history, cursor pagination (admin) |
-| GET | `/risk-analysis/{facility_id}` | Score explanations and hospital trends |
-| GET | `/facilities-nearby?latitude=36&longitude=-86&radius_km=25` | Nearby facilities ordered by distance |
-| GET | `/dashboard` | Facilities, compliance, and risks in one consistent snapshot |
-
-Risk scores preserve the demonstration formula: 40% flagged compliance checks, 30%
-measured hospital stays of at least five days, 30% staffing vacancies relative to a
-30% vacancy reference. Missing components are excluded and weights renormalized.
-These are operational demonstration scores, not validated clinical predictions.
-Trend results use the latest 12 **recorded** months, not necessarily consecutive months.
-
-## Tests and deployment
-
-```sh
-cd backend
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked --lib
-# Use a disposable PostGIS-capable database server and Redis instance:
-DATABASE_URL=postgres://testuser@localhost:5432/postgres \
-TEST_REDIS_URL=redis://127.0.0.1:6379/ \
-cargo test --locked --test api --test security -- --ignored --nocapture
-cd ../frontend
-npm run build
-npm run lint
+```bash
+cd correctional-healthcare
 ```
 
-Integration tests create isolated databases and require a role with CREATEDB and,
-for the restricted-role test, CREATEROLE. Never point them at a production server.
-See [performance notes](docs/PERFORMANCE.md) and [Docker/cloud setup](docs/DEPLOYMENT.md).
-Docker images and the complete local stack have now been built and verified, including Redis cache reuse across an API restart. Cloud deployment remains pending.
+If you are using VS Code, you can also open the project folder and use its integrated terminal.
 
-Implementation references: [Axum](https://docs.rs/axum/0.8.9/axum/),
-[Argon2](https://docs.rs/argon2/0.5.3/argon2/),
-[PostGIS distance queries](https://postgis.net/docs/ST_DWithin.html).
+Make sure you are in the main `correctional-healthcare` directory, not the `backend` or `frontend` folder.
+
+This is where the Docker Compose configuration should be located.
+
+You can check the files using:
+
+```bash
+ls
+```
+
+You should be able to locate the project's backend, frontend, and Docker configuration files.
+
+## 3. Start Docker Desktop
+
+Open Docker Desktop and make sure Docker Engine is running.
+
+You do not need to manually create or start the PostgreSQL, Redis, Rust, or Nginx containers.
+
+Docker Compose will manage these services.
+
+## 4. Build and Run the Application
+
+From the main project directory, run:
+
+```bash
+docker compose up -d --build
+```
+
+This command:
+
+1. Builds the Docker images using the project configuration.
+2. Creates the required containers if they do not already exist.
+3. Starts the frontend, backend, database, and Redis services.
+4. Runs the containers in the background.
+
+The `-d` option means the containers continue running without keeping the terminal occupied.
+
+The `--build` option rebuilds application images, which is useful after making code changes.
+
+If the images have already been built and there are no code changes, you can usually start the application with:
+
+```bash
+docker compose up -d
+```
+
+## 5. Check That the Containers Are Running
+
+After starting the application, run:
+
+```bash
+docker compose ps
+```
+
+You should see four services:
+
+| Service | Description |
+|---|---|
+| web | Nginx serving the React frontend |
+| api | Rust backend using Axum |
+| db | PostgreSQL database with PostGIS |
+| redis | Redis caching service |
+
+The containers should show a running status. Services with configured health checks may also display `healthy`.
+
+If a container is not running, check its logs before continuing.
+
+For example:
+
+```bash
+docker compose logs --tail=100 api
+```
+
+This displays recent backend output and can help identify configuration or database connection errors.
+
+## 6. Open the Website
+
+Once the containers are running, open a web browser and enter:
+
+**http://localhost:8080**
+
+This is the local address for the application.
+
+The browser communicates with Nginx, which serves the React frontend and forwards API requests to the Rust backend.
+
+The Rust backend handles the requests and retrieves information from PostgreSQL. Redis can be used to reuse cached dashboard responses.
+
+You do not need to separately run `npm run dev` or `cargo run` when using Docker Compose.
+
+## 7. Check the Backend API
+
+To confirm that the Rust backend is responding, open Terminal and run:
+
+```bash
+curl -i http://localhost:8080/api/health
+```
+
+A successful response should include HTTP status `200` and a JSON response similar to:
+
+```json
+{
+  "status": "healthy"
+}
+```
+
+The health endpoint also checks whether the backend can communicate with PostgreSQL.
+
+Most other API endpoints require an authenticated session.
+
+For example, requesting protected facility information without logging in may return:
+
+```text
+HTTP 401 Unauthorized
+```
+
+This is expected behavior because the backend protects facility data using authentication.
+
+## 8. Database and First-Time Setup
+
+The application uses PostgreSQL to store facility records and the related operational data.
+
+The four main tables are:
+
+- `facility` — facility names, locations, and identifying information.
+- `compliance_check` — compliance records and violations.
+- `hospital_utilization` — hospital visits and related utilization data.
+- `staffing_risk` — staffing levels, vacancies, and staffing snapshots.
+
+Additional database tables support user accounts, login sessions, audit history, and cache revision tracking.
+
+### Existing Local Installation
+
+If the application has already been configured and the Docker database contains records, the existing data should remain available when restarting the containers.
+
+You do not need to import the CSV files every time the application starts.
+
+### New Installation
+
+A completely new environment may require additional initial setup, including:
+
+1. Configuring the required environment variables.
+2. Applying database migrations.
+3. Importing the facility and operational datasets.
+4. Creating the first administrator account.
+
+The project includes database migration files under `backend/migrations` and example environment configuration under `backend/.env.example`.
+
+Use the project's database initialization and administrator setup procedures for these first-time tasks. Simply starting Docker does not guarantee that a new, empty database will contain the original datasets or an administrator account.
+
+Do not include real database passwords or administrator credentials in the README or commit them to GitHub.
+
+## 9. Log In to the Application
+
+Open:
+
+```text
+http://localhost:8080
+```
+
+Enter the username and password of an existing account.
+
+The application supports three user roles:
+
+| Role | Permissions |
+|---|---|
+| Viewer | Can view facility records and risk information |
+| Editor | Can view, create, and update operational records |
+| Administrator | Can manage records, delete records, manage users, and review audit history |
+
+The backend verifies user permissions before allowing protected operations.
+
+Passwords are protected with Argon2id hashing. Authentication uses session tokens, and the database stores hashed versions of those tokens.
+
+If no administrator account has been created yet, one must be initialized using the backend's administrator setup functionality.
+
+## 10. Using the Application
+
+After logging in, the application provides several features.
+
+### Dashboard
+
+The main dashboard displays a summary of the database, including facility counts, compliance records, hospital utilization, staffing data, and calculated facility risks.
+
+The information is retrieved from PostgreSQL through the Rust API.
+
+### Facilities
+
+The Facilities page displays the correctional facilities stored in the database.
+
+Users can search and filter records by location, including state and county.
+
+Each facility has a unique `facility_id` that connects it to the other operational tables.
+
+### Compliance Checks
+
+This section allows authorized users to view and manage compliance records.
+
+Depending on their role, users can create, retrieve, update, and delete records.
+
+These operations are processed through the Rust REST API and stored in PostgreSQL.
+
+### Hospital Utilization and Staffing
+
+These sections display hospital visits and staffing information associated with facilities.
+
+The system uses these datasets when calculating facility-level operational risks.
+
+For staffing, the backend can select the latest available snapshots rather than treating every historical record as current.
+
+### Facility Risk Analysis
+
+The risk scoring system combines three indicators:
+
+- Compliance risk: 40%
+- Hospital utilization risk: 30%
+- Staffing risk: 30%
+
+The overall score is calculated using the weighted components.
+
+If some components are missing, the system adjusts the effective weights based on the available information.
+
+The score is intended to represent operational risk. It is not a clinically validated prediction model.
+
+### Facility Map
+
+The interactive map uses Leaflet to display facility locations and calculated risk percentages.
+
+Users can filter facilities by location, click markers to view facility information, and examine geographic patterns.
+
+PostGIS also supports nearby-facility searches using geographic coordinates and a selected radius.
+
+### User Accounts and Audit History
+
+Administrators can manage user accounts and view database audit history.
+
+Audit logging tracks changes to records, including the type of operation, affected table, timestamp, and previous or updated values.
+
+PostgreSQL triggers record these changes within the same database transactions as the modifications.
+
+## 11. Redis Caching
+
+Redis is used to cache reusable dashboard responses.
+
+This reduces the need to rebuild the complete dashboard data for every request.
+
+The backend checks the current database revision and uses it when identifying valid cached responses.
+
+When relevant database records change, the revision is updated so that older cached responses are no longer used.
+
+The backend can also use an in-memory cache.
+
+To check whether Redis is responding, run:
+
+```bash
+docker compose exec redis redis-cli ping
+```
+
+A successful response is:
+
+```text
+PONG
+```
+
+Redis is used for caching, not permanent storage of the healthcare facility records. PostgreSQL remains the main database.
+
+## 12. Running Backend Tests
+
+The Rust backend includes automated tests for application functionality.
+
+These cover areas such as risk calculations, record operations, validation, authentication, and caching behavior.
+
+If Rust and Cargo are installed locally, navigate to the backend directory:
+
+```bash
+cd backend
+```
+
+Then run:
+
+```bash
+cargo test
+```
+
+Cargo will compile and execute the Rust tests.
+
+The terminal displays the number of tests passed, failed, or ignored.
+
+Afterward, return to the main project directory:
+
+```bash
+cd ..
+```
+
+Testing the Rust source locally requires a working Rust toolchain and any database or service dependencies needed by the integration tests. It is separate from the normal Docker startup process.
+
+## 13. Viewing Docker Logs
+
+If something is not working, Docker provides logs for each service.
+
+To view all recent logs:
+
+```bash
+docker compose logs --tail=100
+```
+
+To view the Rust backend logs:
+
+```bash
+docker compose logs -f api
+```
+
+To view PostgreSQL logs:
+
+```bash
+docker compose logs -f db
+```
+
+To view Redis logs:
+
+```bash
+docker compose logs -f redis
+```
+
+To view Nginx logs:
+
+```bash
+docker compose logs -f web
+```
+
+Press `Control + C` to stop following the logs. This does not stop the containers.
+
+## 14. Stopping and Restarting the Application
+
+To stop the running services:
+
+```bash
+docker compose stop
+```
+
+This stops the containers without removing them.
+
+To restart the services:
+
+```bash
+docker compose up -d
+```
+
+To stop and remove the application containers and networks:
+
+```bash
+docker compose down
+```
+
+This normally preserves Docker named volumes, including the PostgreSQL data volume.
+
+**Important:** Avoid running the following command unless you intentionally want to remove the project's named volumes:
+
+```bash
+docker compose down -v
+```
+
+Removing the database volume can delete locally stored database records.
+
+## 15. Troubleshooting
+
+### Website Does Not Open
+
+First, confirm that Docker Desktop is running.
+
+Then check the container status:
+
+```bash
+docker compose ps
+```
+
+If services are stopped, run:
+
+```bash
+docker compose up -d
+```
+
+Check that another application is not already using port 8080.
+
+### Backend Returns an Error
+
+Check the Rust API logs:
+
+```bash
+docker compose logs --tail=100 api
+```
+
+Also verify that PostgreSQL is running:
+
+```bash
+docker compose ps db
+```
+
+### Dashboard Does Not Show Data
+
+Check that the database service is running and that the expected datasets have been imported.
+
+A new database will not automatically contain the facility records unless the data initialization process has been completed.
+
+Also check the browser's Developer Tools under the Network tab for failed API requests.
+
+### Login Is Not Working
+
+Verify that the administrator or user account exists and that the correct credentials are being used.
+
+An HTTP 401 response indicates that authentication was not accepted or that a valid session is missing.
+
+### Code Changes Are Not Appearing
+
+If you changed the frontend or backend code, rebuild the containers:
+
+```bash
+docker compose up -d --build
+```
+
+Then refresh the browser.
+
+### Redis Is Not Responding
+
+Check Redis:
+
+```bash
+docker compose ps redis
+```
+
+Then review its logs:
+
+```bash
+docker compose logs --tail=100 redis
+```
+
+The system still requires PostgreSQL even when cached responses are available.
+
+## 16. Project Deployment
+
+The current application is configured to run locally using Docker Compose.
+
+The system uses four main services:
+
+```text
+Browser
+   |
+   v
+Nginx / React
+   |
+   v
+Rust REST API
+   |
+   +------ PostgreSQL / PostGIS
+   |
+   +------ Redis Cache
+```
+
+The repository also includes a `render.yaml` configuration file prepared for future cloud deployment.
+
+However, the application has not been deployed to a cloud service. The current working implementation runs locally through Docker.
+
+## 17. Project Summary
+
+This project demonstrates how a relational database can be integrated into a complete web application.
+
+It includes SQL queries, joins, aggregations, indexes, primary and foreign keys, CRUD operations, transaction-based auditing, and spatial queries.
+
+The application also includes a Rust REST API, user authentication, role-based access control, Redis caching, and Docker containerization.
+
+The final result is a database-driven application that organizes correctional healthcare operational records and provides facility-level risk analysis through an interactive dashboard.
+
+---
+
+**Developed by:** Maria Vargas-Ledesma  
+**Course:** CSCI 5560 — Database Management Systems  
+**University:** Middle Tennessee State University
