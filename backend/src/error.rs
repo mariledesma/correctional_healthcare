@@ -31,7 +31,7 @@ impl From<sqlx::Error> for ApiError {
                 Some("23503") => {
                     return Self(
                         StatusCode::CONFLICT,
-                        "Facility does not exist or record is referenced".into(),
+                        "Unknown airport or referenced record".into(),
                     );
                 }
                 Some("23502" | "23514" | "22003" | "22007" | "22008" | "22P02") => {

@@ -1,5 +1,5 @@
 export const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
-const key = "healthcare-session";
+const key = "aviusnow-session";
 export const getToken = () => sessionStorage.getItem(key);
 export function setToken(token) {
   if (token) sessionStorage.setItem(key, token);

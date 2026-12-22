@@ -117,6 +117,8 @@ pub async fn protect(
     let own_auth =
         request.uri().path() == "/auth/logout" || request.uri().path() == "/auth/password";
     if !own_auth
+        && !matches!(request.uri().path(), "/preferences" | "/saved-searches")
+        && !request.uri().path().starts_with("/saved-searches/")
         && ((method == "DELETE" && user.role != "admin")
             || (!["GET", "HEAD", "OPTIONS", "DELETE"].contains(&method) && user.role == "viewer"))
     {

@@ -1,0 +1,3 @@
+INSERT INTO airport(code,name,icao,city,country,iso,region,state,kind,lat,lon)
+SELECT * FROM jsonb_to_recordset($1::jsonb->'airports') AS a(code text,name text,icao text,city text,country text,iso text,region text,state text,kind text,lat float8,lon float8)
+ON CONFLICT(code) DO UPDATE SET name=excluded.name,city=excluded.city,state=excluded.state,country=excluded.country,iso=excluded.iso,region=excluded.region,kind=excluded.kind,icao=excluded.icao,lat=excluded.lat,lon=excluded.lon

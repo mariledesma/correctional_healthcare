@@ -1,836 +1,595 @@
-
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useState, useEffect, useRef } from "react";
+import { MapContainer, TileLayer, CircleMarker, Popup } from "react-leaflet";
+import { request, setToken, getToken } from "./api";
 import "./App.css";
-import FacilityMap from "./pages/FacilityMap";
-import RiskRecords from "./RiskRecords";
-import { useAuth } from "./auth-context";
-import Features from "./Features";
 
-import { API_URL, apiFetch } from "./api";
-
-// ----------------------------------------
-// Risk percentage formatting and colors
-// ----------------------------------------
-
-function formatRisk(score) {
-  if (score === null || score === undefined) {
-    return "N/A";
-  }
-
-  return `${Number(score).toFixed(1)}%`;
-}
-
-function getRiskColor(score) {
-  if (
-    score === null ||
-    score === undefined ||
-    !Number.isFinite(Number(score))
-  ) {
-    return "#9ca3af";
-  }
-
-  const risk = Math.max(0, Math.min(100, Number(score)));
-
-  // Higher percentages produce darker orange/red colors.
-  const hue = 40 * (1 - risk / 100);
-  const lightness = 86 - 55 * (risk / 100);
-
-  return `hsl(${hue}, 90%, ${lightness}%)`;
-}
-
-function App() {
-  const { user, logout } = useAuth();
-  // ======================================
-  // PAGE NAVIGATION
-  // ======================================
-
-  const [activePage, setActivePage] = useState("dashboard");
-
-  // ======================================
-  // DASHBOARD DATA
-  // ======================================
-
-  const [allFacilities, setAllFacilities] = useState([]);
-  const [complianceChecks, setComplianceChecks] = useState([]);
-  const [facilityRisks, setFacilityRisks] = useState([]);
-
-  const [selectedState, setSelectedState] = useState("ALL");
-  const [selectedCounty, setSelectedCounty] = useState("ALL");
-
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [riskError, setRiskError] = useState("");
-
-  // ======================================
-  // LOAD DASHBOARD DATA
-  // ======================================
-
-  const loadDashboard = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError("");
-      setRiskError("");
-
-      const response = await apiFetch(`${API_URL}/dashboard`);
-      if (!response.ok) throw new Error("Could not load dashboard data.");
-      const data = await response.json();
-      setAllFacilities(data.facilities);
-      setComplianceChecks(data.compliance_checks);
-      setFacilityRisks(data.facility_risks);
-
-    } catch (err) {
-      console.error(err);
-      setError(err.message || "Unable to load dashboard data.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  // Refresh whenever Dashboard or Map is opened.
-  useEffect(() => {
-    if (
-      activePage === "dashboard" ||
-      activePage === "map"
-    ) {
-      loadDashboard();
-    }
-  }, [activePage, loadDashboard]);
-
-  // ======================================
-  // NAVIGATION
-  // ======================================
-
-  function showDashboard() {
-    setActivePage("dashboard");
-
-    setTimeout(() => {
-      window.scrollTo({
-        top: 0,
-        behavior: "smooth",
-      });
-    }, 50);
-  }
-
-  function showFacilities() {
-    setActivePage("dashboard");
-
-    setTimeout(() => {
-      const section = document.getElementById("facilities");
-
-      if (section) {
-        section.scrollIntoView({
-          behavior: "smooth",
-          block: "start",
-        });
-      }
-    }, 50);
-  }
-
-  function showCompliance() {
-    setActivePage("dashboard");
-
-    setTimeout(() => {
-      const section = document.getElementById("compliance");
-
-      if (section) {
-        section.scrollIntoView({
-          behavior: "smooth",
-          block: "start",
-        });
-      }
-    }, 50);
-  }
-
-  function showRiskRecords() {
-    setActivePage("risk-records");
-
-    window.scrollTo({
-      top: 0,
-      behavior: "smooth",
-    });
-  }
-
-  function showMap() {
-    setActivePage("map");
-
-    window.scrollTo({
-      top: 0,
-      behavior: "smooth",
-    });
-  }
-
-  // ======================================
-  // FACILITY FILTER OPTIONS
-  // ======================================
-
-  const states = useMemo(() => {
-    return [
-      ...new Set(
-        allFacilities
-          .map((facility) => facility.state)
-          .filter(Boolean)
-          .map((state) => String(state).trim())
-      ),
-    ].sort();
-  }, [allFacilities]);
-
-  const counties = useMemo(() => {
-    return [
-      ...new Set(
-        allFacilities
-          .filter(
-            (facility) =>
-              selectedState === "ALL" ||
-              String(facility.state).trim() === selectedState
-          )
-          .map((facility) => facility.county)
-          .filter(Boolean)
-          .map((county) => String(county).trim())
-      ),
-    ].sort();
-  }, [allFacilities, selectedState]);
-
-  const facilities = useMemo(() => {
-    return allFacilities.filter((facility) => {
-      const matchesState =
-        selectedState === "ALL" ||
-        String(facility.state).trim() === selectedState;
-
-      const matchesCounty =
-        selectedCounty === "ALL" ||
-        String(facility.county).trim() === selectedCounty;
-
-      return matchesState && matchesCounty;
-    });
-  }, [allFacilities, selectedState, selectedCounty]);
-
-  function handleStateChange(event) {
-    setSelectedState(event.target.value);
-    setSelectedCounty("ALL");
-  }
-
-  function handleCountyChange(event) {
-    setSelectedCounty(event.target.value);
-  }
-
-  // ======================================
-  // COMPLIANCE STATISTICS
-  // ======================================
-
-  const totalViolations = useMemo(() => {
-    return complianceChecks.reduce(
-      (sum, check) =>
-        sum + Number(check.violation_count || 0),
-      0
-    );
-  }, [complianceChecks]);
-
-  // ======================================
-  // FACILITY RISK LOOKUP
-  // ======================================
-
-  const riskByFacility = useMemo(() => {
-    return Object.fromEntries(
-      facilityRisks.map((record) => [
-        String(record.facility_id),
-        record,
-      ])
-    );
-  }, [facilityRisks]);
-
-  // ======================================
-  // HOSPITAL STATISTICS
-  // ======================================
-
-  const totalHospitalVisits = useMemo(() => {
-    return facilityRisks.reduce(
-      (sum, record) =>
-        sum + Number(record.hospital_visits || 0),
-      0
-    );
-  }, [facilityRisks]);
-
-  // ======================================
-  // STAFFING STATISTICS
-  // ======================================
-
-  const totalStaffingRecords = useMemo(() => {
-    return facilityRisks.reduce(
-      (sum, record) =>
-        sum + Number(record.staffing_records || 0),
-      0
-    );
-  }, [facilityRisks]);
-
-  // ======================================
-  // AVERAGE FACILITY RISK
-  // ======================================
-
-  const assessedFacilities = useMemo(() => {
-    return facilityRisks.filter(
-      (record) =>
-        record.risk_pct !== null &&
-        record.risk_pct !== undefined
-    );
-  }, [facilityRisks]);
-
-  const averageRisk = useMemo(() => {
-    if (assessedFacilities.length === 0) {
-      return null;
-    }
-
-    const total = assessedFacilities.reduce(
-      (sum, record) =>
-        sum + Number(record.risk_pct),
-      0
-    );
-
-    return total / assessedFacilities.length;
-  }, [assessedFacilities]);
-
-  // ======================================
-  // APP
-  // ======================================
-
+const initial = {
+  origin: "BNA",
+  destination: "",
+  trip: "round",
+  depart: "",
+  returning: "",
+  stops: "",
+  budget: "",
+  priority: "price",
+};
+const stamp = (t) => new Date(t).toLocaleString();
+const day = (d) =>
+  new Date(d + "T12:00:00").toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+const trip = (q) => (q.trip === "round" ? "Round trip" : "One way");
+function Fare({ f, onStar, starred }) {
   return (
-    <div className="app">
-
-      {/* ==================================
-          SIDEBAR
-      ================================== */}
-
-      <aside className="sidebar">
-
-        <div className="logo">
-          <img
-            src="/sun.png"
-            alt="Sunrise Care logo"
-            className="sidebar-logo"
-          />
-
-          <h2>Sunrise Care</h2>
-
-          <p>Correctional Healthcare</p>
-        </div>
-
-        <p>{user.username} · {user.role}</p>
+    <article>
+      <div className="route">
+        <span>
+          {f.origin} <i>✈</i> {f.destination}
+        </span>
+        <button
+          aria-label={"Favorite " + f.city}
+          aria-pressed={starred}
+          onClick={onStar}
+        >
+          {starred ? "♥" : "♡"}
+        </button>
+      </div>
+      <h3>{f.city}</h3>
+      <small>{f.country}</small>
+      <p>
+        {day(f.departure)}
+        {f.returning ? " – " + day(f.returning) : ""}
+      </p>
+      <div className="details">
+        {f.airline && "Airline " + f.airline + " · "}
+        {f.stops == null
+          ? "Stops unknown"
+          : f.stops === 0
+            ? "Nonstop"
+            : f.stops + " stop(s) max per leg"}{" "}
+        ·{" "}
+        {f.duration
+          ? Math.floor(f.duration / 60) + "h " + (f.duration % 60) + "m total"
+          : "Duration unknown"}
+      </div>
+      <div className="cost">
+        <b>${f.price}</b> USD · {trip(f)}
+      </div>
+      <small>
+        {f.provider} {f.stale && "· Older result"}
+        <br />
+        {f.observed_at
+          ? "Last observed " + stamp(f.observed_at)
+          : "Observation time unavailable"}
+        <br />
+        Fetched {stamp(f.last_seen)}
+      </small>
+    </article>
+  );
+}
+export default function App() {
+  const [q, setQ] = useState(initial),
+    [home, setHome] = useState("BNA"),
+    [air, setAir] = useState([]),
+    [data, setData] = useState(null),
+    [applied, setApplied] = useState(initial);
+  const [user, setUser] = useState(null),
+    [saved, setSaved] = useState([]),
+    [favorites, setFavorites] = useState([]),
+    [profile, setProfile] = useState(null),
+    [msg, setMsg] = useState(""),
+    [busy, setBusy] = useState(false);
+  const dialog = useRef(),
+    seq = useRef(0);
+  const change = (patch) => setQ((old) => ({ ...old, ...patch }));
+  const fail = (e) => setMsg(e.message);
+  async function search(query) {
+    const n = ++seq.current;
+    setBusy(true);
+    setMsg("");
+    try {
+      const res = await request(
+        "/flights/" +
+          (query.destination ? "search" : "discover") +
+          "?" +
+          new URLSearchParams(query),
+      );
+      if (n === seq.current) {
+        setData(res);
+        setApplied(query);
+      }
+    } catch (e) {
+      if (n === seq.current) {
+        setData(null);
+        fail(e);
+      }
+    } finally {
+      if (n === seq.current) setBusy(false);
+    }
+  }
+  async function load() {
+    const [u, p, list] = await Promise.all([
+      request("/auth/me"),
+      request("/preferences"),
+      request("/saved-searches"),
+    ]);
+    setUser(u);
+    setSaved(list);
+    setProfile(p);
+    setFavorites(p?.favorites || []);
+    if (p) {
+      setHome(p.home || p.search.origin);
+      setQ(p.search);
+      search(p.search);
+    } else search(initial);
+  }
+  function reset() {
+    setToken(null);
+    setUser(null);
+    setProfile(null);
+    setSaved([]);
+    setFavorites([]);
+    setHome("BNA");
+    setQ(initial);
+    search(initial);
+  }
+  useEffect(() => {
+    const start = setTimeout(() => {
+      if (getToken()) load().catch(fail);
+      else search(initial);
+    }, 0);
+    window.addEventListener("session-expired", reset);
+    return () => {
+      clearTimeout(start);
+      window.removeEventListener("session-expired", reset);
+    };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      if (home.trim().length < 2) {
+        setAir([]);
+        return;
+      }
+      request("/airports/nearby?q=" + encodeURIComponent(home))
+        .then((rows) => {
+          if (active) {
+            setAir(rows);
+            if (rows.length)
+              setQ((old) =>
+                old.origin ? old : { ...old, origin: rows[0].code },
+              );
+          }
+        })
+        .catch(fail);
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [home]);
+  const chosen = air.find((a) => a.code === q.origin);
+  function choose(code) {
+    change({ origin: code });
+  }
+  async function login(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    try {
+      const r = await request("/auth/login", {
+        method: "POST",
+        body: Object.fromEntries(new FormData(form)),
+      });
+      setToken(r.access_token);
+      form.reset();
+      dialog.current.close();
+      await load();
+    } catch (err) {
+      fail(err);
+      dialog.current.close();
+    }
+  }
+  function account() {
+    if (user) return true;
+    dialog.current.showModal();
+    return false;
+  }
+  async function persist(p) {
+    if (!account()) return;
+    try {
+      const result = await request("/preferences", { method: "PUT", body: p });
+      setProfile(result);
+      setFavorites(result.favorites);
+      setMsg("Preferences saved.");
+    } catch (e) {
+      fail(e);
+    }
+  }
+  function star(code) {
+    if (!code) return;
+    const f = favorites.includes(code)
+      ? favorites.filter((v) => v !== code)
+      : [...favorites, code];
+    persist({
+      ...profile,
+      home: profile?.home || home,
+      search: profile?.search || { ...initial, origin: q.origin },
+      favorites: f,
+    });
+  }
+  async function modify(id) {
+    if (!account()) return;
+    try {
+      await request(
+        "/saved-searches" + (id ? "/" + id : ""),
+        id ? { method: "DELETE" } : { method: "POST", body: q },
+      );
+      setSaved(await request("/saved-searches"));
+      setMsg(id ? "Search removed." : "Search saved.");
+    } catch (e) {
+      fail(e);
+    }
+  }
+  function run(next) {
+    setQ(next);
+    setHome(next.origin);
+    search(next);
+    document.getElementById("explore").scrollIntoView();
+  }
+  const [today] = useState(() => new Date().toISOString().slice(0, 10));
+  const bind = (k) => ({
+    value: q[k],
+    onChange: (e) => change({ [k]: e.target.value }),
+  });
+  return (
+    <>
+      <header>
         <nav>
-          {[['analysis','Risk explanations'],['spatial','Nearby facilities'],['password','Change password'],...(user.role==='admin' ? [['accounts','User accounts'],['audit','Audit trail']] : [])].map(([page,label]) => <button key={page} className="sidebar-link" onClick={() => setActivePage(page)}>{label}</button>)}
-          <button className="sidebar-link" onClick={() => logout().catch(() => {})}>Sign out</button>
-
+          <a className="brand" href="#explore">
+            <span>✈</span>Avius<b>Now</b>
+          </a>
+          <a href="#deals">Explore</a>
+          <a href="#saved">My trips</a>
+          <a href="#map">Airports</a>
           <button
-            type="button"
-            className="sidebar-link"
-            onClick={showDashboard}
+            onClick={() =>
+              user
+                ? request("/auth/logout", { method: "POST" })
+                    .then(reset)
+                    .catch(fail)
+                : account()
+            }
           >
-            Dashboard
+            {user ? user.username + " · Sign out" : "Sign in"}
           </button>
-
-          <button
-            type="button"
-            className="sidebar-link"
-            onClick={showFacilities}
-          >
-            Facilities
-          </button>
-
-          <button
-            type="button"
-            className="sidebar-link"
-            onClick={showCompliance}
-          >
-            Compliance Checks
-          </button>
-
-          <button
-            type="button"
-            className="sidebar-link"
-            onClick={showRiskRecords}
-          >
-            Hospital & Staffing
-          </button>
-
-          <button
-            type="button"
-            className="sidebar-link"
-            onClick={showMap}
-          >
-            Facility Map
-          </button>
-
         </nav>
-      </aside>
-
-      {/* ==================================
-          MAIN CONTENT
-      ================================== */}
-
-      <main className="main-content">
-
-        {["accounts", "audit", "analysis", "spatial", "password"].includes(activePage) ? (<Features key={activePage} page={activePage} facilities={allFacilities} />) : activePage === "map" ? (
-
-          // FACILITY MAP
-          <FacilityMap riskByFacility={riskByFacility} facilities={allFacilities} loading={loading} error={error} />
-
-        ) : activePage === "risk-records" ? (
-
-          // HOSPITAL AND STAFFING CRUD
-          <RiskRecords />
-
-        ) : (
-
-          // DASHBOARD
-          <>
-
-            {/* ==========================
-                DASHBOARD HEADER
-            ========================== */}
-
-            <section
-              id="dashboard"
-              className="page-header"
-            >
-
-              <div>
-                <h1>Operational Dashboard</h1>
-
-                <p>
-                  Facility compliance monitoring and
-                  healthcare risk management.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                className="refresh-button"
-                onClick={loadDashboard}
+      </header>
+      <main id="explore">
+        <section className="hero">
+          <div className="sky" aria-hidden="true">
+            <svg viewBox="0 0 540 220">
+              <circle cx="392" cy="102" r="75" fill="#ffd599" />
+              <path
+                d="M0 195 Q110 50 220 138 T480 59"
+                stroke="white"
+                strokeDasharray="6 8"
+                strokeWidth="2"
+                fill="none"
+              />
+              <text
+                x="450"
+                y="90"
+                fontSize="82"
+                fill="white"
+                transform="rotate(-30 450 90)"
               >
-                Refresh Data
+                ✈
+              </text>
+              <path
+                d="M0 225L145 143L201 165L305 95L407 172L481 129L540 168V225"
+                fill="#469798"
+              />
+              <path
+                d="M0 224L200 179L279 205L420 157L540 195V225"
+                fill="#186e76"
+              />
+            </svg>
+          </div>
+          <div className="heroText">
+            <small>FLIGHT DISCOVERY</small>
+            <h1>Where to next?</h1>
+            <p>Find a fare that fits your plans.</p>
+          </div>
+        </section>
+        <form
+          className="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            search(q);
+          }}
+        >
+          <div className="tabs">
+            {["round", "oneway"].map((t) => (
+              <button
+                key={t}
+                type="button"
+                aria-pressed={q.trip === t}
+                onClick={() => change({ trip: t, returning: "" })}
+              >
+                {trip({ trip: t })}
               </button>
-
-            </section>
-
-            {/* ERRORS */}
-
-            {error && (
-              <div className="error-message">
-                {error}
-              </div>
-            )}
-
-            {riskError && (
-              <div className="error-message">
-                {riskError}
-              </div>
-            )}
-
-            {/* ==========================
-                DASHBOARD SUMMARY CARDS
-            ========================== */}
-
-            <section className="summary-grid">
-
-              {/* TOTAL FACILITIES */}
-
-              <div className="summary-card">
-                <p>Total Facilities</p>
-
-                <h2>
-                  {allFacilities.length.toLocaleString()}
-                </h2>
-              </div>
-
-              {/* TOTAL COMPLIANCE CHECKS */}
-
-              <div className="summary-card">
-                <p>Total Compliance Checks</p>
-
-                <h2>
-                  {complianceChecks.length.toLocaleString()}
-                </h2>
-              </div>
-
-              {/* TOTAL VIOLATIONS */}
-
-              <div className="summary-card">
-                <p>Total Violations</p>
-
-                <h2>
-                  {totalViolations.toLocaleString()}
-                </h2>
-              </div>
-
-              {/* TOTAL HOSPITAL VISITS */}
-
-              <div className="summary-card">
-                <p>Total Hospital Visits</p>
-
-                <h2>
-                  {facilityRisks.length > 0
-                    ? totalHospitalVisits.toLocaleString()
-                    : "—"}
-                </h2>
-              </div>
-
-              {/* TOTAL STAFFING RECORDS */}
-
-              <div className="summary-card">
-                <p>Total Staffing Records</p>
-
-                <h2>
-                  {facilityRisks.length > 0
-                    ? totalStaffingRecords.toLocaleString()
-                    : "—"}
-                </h2>
-              </div>
-
-              {/* AVERAGE FACILITY RISK */}
-
-              <div className="summary-card">
-                <p>Average Facility Risk</p>
-
-                <h2>{formatRisk(averageRisk)}</h2>
-
-                <small
-                  style={{
-                    display: "block",
-                    marginTop: "8px",
-                    color: "#8b735e",
-                  }}
-                >
-                  Based on{" "}
-                  {assessedFacilities.length.toLocaleString()}{" "}
-                  assessed facilities
-                </small>
-              </div>
-
-            </section>
-
-            {/* ==========================
-                FACILITIES
-            ========================== */}
-
-            <section
-              id="facilities"
-              className="content-section"
-            >
-
-              <div className="section-header">
-
-                <div>
-                  <h2>Facilities</h2>
-
-                  <p>
-                    View facilities registered in the database
-                    by state and county, including their
-                    operational risk percentages.
-                  </p>
-                </div>
-
-                <div className="facility-filters">
-
-                  {/* STATE FILTER */}
-
-                  <select
-                    value={selectedState}
-                    onChange={handleStateChange}
-                  >
-                    <option value="ALL">
-                      All States
-                    </option>
-
-                    {states.map((state) => (
-                      <option
-                        key={state}
-                        value={state}
-                      >
-                        {state}
-                      </option>
-                    ))}
-                  </select>
-
-                  {/* COUNTY FILTER */}
-
-                  <select
-                    value={selectedCounty}
-                    onChange={handleCountyChange}
-                  >
-                    <option value="ALL">
-                      All Counties
-                    </option>
-
-                    {counties.map((county) => (
-                      <option
-                        key={county}
-                        value={county}
-                      >
-                        {county}
-                      </option>
-                    ))}
-                  </select>
-
-                </div>
-              </div>
-
-              {/* FACILITIES TABLE */}
-
-              <div className="table-container">
-
-                <table>
-
-                  <thead>
-                    <tr>
-                      <th>Facility ID</th>
-                      <th>Facility Name</th>
-                      <th>County</th>
-                      <th>State</th>
-                      <th>Overall Risk</th>
-                    </tr>
-                  </thead>
-
-                  <tbody>
-
-                    {loading ? (
-
-                      <tr>
-                        <td colSpan="5">
-                          Loading facilities...
-                        </td>
-                      </tr>
-
-                    ) : facilities.length === 0 ? (
-
-                      <tr>
-                        <td colSpan="5">
-                          No facilities found.
-                        </td>
-                      </tr>
-
-                    ) : (
-
-                      facilities.map((facility) => {
-
-                        const risk =
-                          riskByFacility[
-                            String(facility.facility_id)
-                          ];
-
-                        const riskValue =
-                          risk?.risk_pct ?? null;
-
-                        const riskColor =
-                          getRiskColor(riskValue);
-
-                        return (
-                          <tr key={facility.facility_id}>
-
-                            <td>
-                              {facility.facility_id}
-                            </td>
-
-                            <td>
-                              {facility.facility_name}
-                            </td>
-
-                            <td>
-                              {facility.county || "—"}
-                            </td>
-
-                            <td>
-                              {facility.state}
-                            </td>
-
-                            {/* FACILITY RISK PERCENTAGE */}
-
-                            <td>
-
-                              {riskValue === null ? (
-
-                                <span
-                                  style={{
-                                    color: "#8b735e",
-                                  }}
-                                >
-                                  N/A
-                                </span>
-
-                              ) : (
-
-                                <div>
-
-                                  <span
-                                    title={
-                                      `Compliance: ${formatRisk(
-                                        risk.compliance_risk_pct
-                                      )}\n` +
-                                      `Hospital: ${formatRisk(
-                                        risk.hospital_risk_pct
-                                      )}\n` +
-                                      `Staffing: ${formatRisk(
-                                        risk.staffing_risk_pct
-                                      )}`
-                                    }
-                                    style={{
-                                      display: "inline-block",
-                                      minWidth: "75px",
-                                      padding: "7px 12px",
-                                      borderRadius: "6px",
-                                      textAlign: "center",
-                                      fontWeight: "bold",
-                                      backgroundColor: riskColor,
-                                      color:
-                                        riskValue >= 60
-                                          ? "#ffffff"
-                                          : "#332211",
-                                    }}
-                                  >
-                                    {formatRisk(riskValue)}
-                                  </span>
-
-                                  {risk.risk_coverage < 3 && (
-
-                                    <small
-                                      style={{
-                                        display: "block",
-                                        fontSize: "11px",
-                                        color: "#8b735e",
-                                        marginTop: "4px",
-                                      }}
-                                    >
-                                      Partial assessment
-                                    </small>
-
-                                  )}
-
-                                </div>
-
-                              )}
-
-                            </td>
-
-                          </tr>
-                        );
-                      })
-
-                    )}
-
-                  </tbody>
-
-                </table>
-
-              </div>
-
-            </section>
-
-            {/* ==========================
-                COMPLIANCE CHECKS
-            ========================== */}
-
-            <section
-              id="compliance"
-              className="content-section"
-            >
-
-              <div className="section-header">
-
-                <div>
-                  <h2>Compliance Checks</h2>
-
-                  <p>
-                    Review compliance records and
-                    reported violations.
-                  </p>
-                </div>
-
-              </div>
-
-              <div className="table-container">
-
-                <table>
-
-                  <thead>
-                    <tr>
-                      <th>Check ID</th>
-                      <th>Facility ID</th>
-                      <th>Violations</th>
-                    </tr>
-                  </thead>
-
-                  <tbody>
-
-                    {loading ? (
-
-                      <tr>
-                        <td colSpan="3">
-                          Loading compliance checks...
-                        </td>
-                      </tr>
-
-                    ) : complianceChecks.length === 0 ? (
-
-                      <tr>
-                        <td colSpan="3">
-                          No compliance checks found.
-                        </td>
-                      </tr>
-
-                    ) : (
-
-                      complianceChecks.map((check) => (
-
-                        <tr key={check.check_id}>
-
-                          <td>
-                            {check.check_id}
-                          </td>
-
-                          <td>
-                            {check.facility_id}
-                          </td>
-
-                          <td>
-                            {check.violation_count}
-                          </td>
-
-                        </tr>
-
-                      ))
-
-                    )}
-
-                  </tbody>
-
-                </table>
-
-              </div>
-
-            </section>
-
-            {/* ==========================
-                BACK TO TOP
-            ========================== */}
-
+            ))}
+          </div>
+          <div className="grid">
+            <label>
+              Home city or airport
+              <input
+                value={home}
+                placeholder="Murfreesboro, TN"
+                onChange={(e) => {
+                  setHome(e.target.value);
+                  setAir([]);
+                  choose("");
+                }}
+              />
+            </label>
+            <label>
+              Fly from
+              <select
+                required
+                value={q.origin}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option value="">Choose airport</option>
+                {q.origin && !chosen && <option>{q.origin}</option>}
+                {air.map((a) => (
+                  <option key={a.code} value={a.code}>
+                    {a.code} · {a.city}{" "}
+                    {a.km != null ? "(" + a.km + " km)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Destination
+              <input placeholder="Anywhere" {...bind("destination")} />
+            </label>
+            <label>
+              Budget in USD
+              <input
+                type="number"
+                min="1"
+                placeholder="No limit"
+                {...bind("budget")}
+              />
+            </label>
+            <label>
+              Depart
+              <input type="date" min={today} {...bind("depart")} />
+            </label>
+            <label>
+              Return
+              <input
+                type="date"
+                disabled={q.trip === "oneway"}
+                min={q.depart || today}
+                {...bind("returning")}
+              />
+            </label>
+            <label>
+              Stops per leg
+              <select {...bind("stops")}>
+                <option value="">Any stops</option>
+                <option value="0">Nonstop only</option>
+                <option value="1">Up to 1</option>
+                <option value="2">Up to 2</option>
+              </select>
+            </label>
+            <label>
+              Sort by
+              <select {...bind("priority")}>
+                <option value="price">Cheapest</option>
+                <option value="nonstop">Fewest stops</option>
+                <option value="duration">Shortest</option>
+                <option value="best">Best overall</option>
+              </select>
+            </label>
+          </div>
+          <div className="actions">
+            <button className="cta" disabled={busy}>
+              {busy ? "Looking…" : "Explore fares →"}
+            </button>
+            <button type="button" disabled={!q.origin} onClick={() => modify()}>
+              Save search
+            </button>
             <button
               type="button"
-              className="back-to-top"
+              disabled={!q.origin}
               onClick={() =>
-                window.scrollTo({
-                  top: 0,
-                  behavior: "smooth",
+                persist({
+                  home,
+                  favorites,
+                  search: { ...q, depart: "", returning: "" },
                 })
               }
             >
-              ↑ Back to Top
+              Set as my defaults
             </button>
-
-          </>
-
+          </div>
+          <small>
+            The closest suggested airport can be changed under Fly from. Leave
+            dates blank for flexible travel. Best overall adds $50 per stop on
+            the busiest leg and $10 per total hour to the ranking score. Missing
+            details rank last.
+          </small>
+        </form>
+        {msg && (
+          <p className="notice" role="status">
+            {msg}
+          </p>
         )}
-
+        <section id="deals">
+          <div className="heading">
+            <h2>
+              Deals from {applied.origin}{" "}
+              {applied.destination && "to " + applied.destination}
+            </h2>
+            <span>{trip(applied)} · USD</span>
+          </div>
+          {data && (
+            <>
+              {data.source === "Demo fixture" ? (
+                <p className="notice">
+                  Demo fares · Sample prices and dates for testing. No real
+                  offers.
+                </p>
+              ) : (
+                <p>
+                  Recently observed fares via Aviasales / Travelpayouts. Price
+                  and availability may have changed.
+                </p>
+              )}
+              {data.status !== "ok" && (
+                <p role="status">
+                  Refresh {data.status.replaceAll("_", " ")}. Any results below
+                  come from earlier fetches.
+                </p>
+              )}
+              {data.cached_at && <small>Cached {stamp(data.cached_at)}</small>}
+              {data.ranking !== applied.priority && (
+                <p>Ranking details unavailable. Showing cheapest first.</p>
+              )}
+              <div className="cards">
+                {data.fares.map((f) => (
+                  <Fare
+                    key={f.destination}
+                    f={f}
+                    starred={favorites.includes(f.destination)}
+                    onStar={() => star(f.destination)}
+                  />
+                ))}
+              </div>
+              {!data.fares.length && (
+                <p>
+                  No matching fares in the available data. Try flexible dates or
+                  another destination.
+                </p>
+              )}
+            </>
+          )}
+        </section>
+        <section id="saved">
+          <h2>My trips</h2>
+          {!user ? (
+            <button onClick={account}>Sign in to save your preferences</button>
+          ) : (
+            <>
+              <p>
+                Home airport ·{" "}
+                {profile?.search.origin || "Choose your defaults above"}
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  star(e.target.elements.place.value.trim());
+                  e.target.reset();
+                }}
+              >
+                <label>
+                  Favorite city, airport, country or region
+                  <input name="place" required placeholder="Europe" />
+                </label>
+                <button>Add or remove favorite</button>
+              </form>
+              {favorites.map((f) => (
+                <button key={f} onClick={() => run({ ...q, destination: f })}>
+                  {f}
+                </button>
+              ))}
+              <h3>Saved searches</h3>
+              {!saved.length && <p>Your saved searches will appear here.</p>}
+              {saved.map(({ id, search: s }) => (
+                <div key={id}>
+                  <button onClick={() => run(s)}>
+                    {s.origin} → {s.destination || "Anywhere"} · {trip(s)}{" "}
+                    {s.depart} {s.budget && "· $" + s.budget}
+                  </button>
+                  <button onClick={() => modify(id)}>Remove</button>
+                </div>
+              ))}
+            </>
+          )}
+        </section>
+        <section id="map">
+          <h2>Departure airports</h2>
+          <p>Distances are approximate. Scheduled service varies by route.</p>
+          {air.length > 0 ? (
+            <MapContainer
+              key={JSON.stringify([home, q.origin, air[0].code])}
+              center={[(chosen || air[0]).lat, (chosen || air[0]).lon]}
+              zoom={7}
+              scrollWheelZoom={false}
+            >
+              <TileLayer
+                url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                attribution='© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                referrerPolicy="strict-origin-when-cross-origin"
+              />
+              {air.map((a) => (
+                <CircleMarker
+                  key={a.code}
+                  center={[a.lat, a.lon]}
+                  radius={a.code === q.origin ? 12 : 8}
+                  pathOptions={{
+                    color: a.code === q.origin ? "#ec6228" : "#075869",
+                    fillOpacity: 0.85,
+                  }}
+                >
+                  <Popup>
+                    {a.name} · {a.state}, {a.country}
+                    <br />
+                    <button
+                      onClick={() => {
+                        choose(a.code);
+                        document.getElementById("explore").scrollIntoView();
+                      }}
+                    >
+                      Fly from {a.code}
+                    </button>
+                  </Popup>
+                </CircleMarker>
+              ))}
+            </MapContainer>
+          ) : (
+            <p>Enter a city or airport above to find nearby departures.</p>
+          )}
+        </section>
+        <footer>Airport data from OurAirports · AviusNow</footer>
       </main>
-
-    </div>
+      <dialog ref={dialog}>
+        <form onSubmit={login}>
+          <h2>Welcome back</h2>
+          <label>
+            Username
+            <input name="username" required autoComplete="username" />
+          </label>
+          <label>
+            Password
+            <input
+              type="password"
+              name="password"
+              required
+              autoComplete="current-password"
+            />
+          </label>
+          <button className="cta">Sign in</button>
+          <button type="button" onClick={() => dialog.current.close()}>
+            Cancel
+          </button>
+        </form>
+      </dialog>
+    </>
   );
 }
-
-export default App;

@@ -1,4 +1,4 @@
-use correctional_healthcare_api::{AppState, router};
+use aviusnow::{AppState, router};
 use sqlx::postgres::PgPoolOptions;
 use std::{env, time::Duration};
 
@@ -45,17 +45,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if password != confirm {
             return Err("Passwords do not match".into());
         }
-        correctional_healthcare_api::auth::bootstrap(&pool, &name, password)
+        aviusnow::auth::bootstrap(&pool, &name, password)
             .await
             .map_err(|e| e.1)?;
         println!("Administrator created. Sign in through the dashboard.");
         return Ok(());
     }
-    if env::args().any(|arg| arg == "--enable-postgis") {
-        sqlx::raw_sql(include_str!("../sql/postgis.sql"))
-            .execute(&pool)
-            .await?;
-        println!("PostGIS enabled and indexed.");
+    if env::args().any(|arg| arg == "--import") {
+        aviusnow::import(&pool).await?;
         return Ok(());
     }
     let origins = env::var("CORS_ORIGINS")
@@ -66,11 +63,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ttl = env::var("CACHE_TTL_SECONDS")
         .unwrap_or_else(|_| "15".into())
         .parse()?;
-    let app = router(
-        AppState::new(pool.clone(), Duration::from_secs(ttl))
-            .with_redis(env::var("REDIS_URL").ok().as_deref())?,
-        origins,
-    );
+    let state = AppState::new(pool.clone(), Duration::from_secs(ttl))
+        .with_redis(env::var("REDIS_URL").ok().as_deref())?;
+    aviusnow::worker(state.clone());
+    let app = router(state, origins);
     let address = env::var("BIND_ADDRESS").unwrap_or_else(|_| "127.0.0.1:8000".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
     tracing::info!(%address, "Rust API listening");

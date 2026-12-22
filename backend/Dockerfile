@@ -3,9 +3,9 @@ WORKDIR /build
 COPY backend/Cargo.toml backend/Cargo.lock ./
 COPY backend/src ./src
 COPY backend/migrations ./migrations
-COPY backend/sql ./sql
+COPY backend/airports.json ./airports.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/build/target \
-    cargo build --locked --release && cp target/release/correctional-healthcare-api /build/api
+    cargo build --locked --release && cp target/release/aviusnow /build/api
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 app

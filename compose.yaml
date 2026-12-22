@@ -29,9 +29,11 @@ services:
       REDIS_URL: redis://redis:6379/
       BIND_ADDRESS: 0.0.0.0:8000
       CORS_ORIGINS: http://localhost:8080
-      CACHE_TTL_SECONDS: 30
+      CACHE_TTL_SECONDS: 300
+      TRAVELPAYOUTS_API_TOKEN: ${TRAVELPAYOUTS_API_TOKEN:-}
+      AVIUS_ORIGINS: ${AVIUS_ORIGINS:-BNA}
       RUST_LOG: info
-    command: [sh, -c, "/app/api --migrate && /app/api --enable-postgis && exec /app/api"]
+    command: [sh, -c, "/app/api --migrate && /app/api --import && exec /app/api"]
     depends_on:
       db:
         condition: service_healthy
